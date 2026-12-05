@@ -22,8 +22,9 @@ jobs:
       migrations-per-folder: true
     secrets: inherit
 
-  # The nine baselines build the schema of the legacy history V1..V95, and every migration touches only the tables of
-  # its service. Add "baseline" to the required checks of the rulesets of main and release* (see README).
+  # Every service database builds from its own folder with Flyway on an empty database (V1__baseline.sql and the migrations
+  # after it), and every migration touches only the tables of its service. The name "baseline" is kept: it is a required
+  # check of the rulesets of main and release* (see README).
   baseline:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -40,10 +41,9 @@ jobs:
       PGUSER: postgres
       PGPASSWORD: postgres
       PSQL: psql -h localhost -U postgres
-      PG_DUMP: pg_dump -h localhost -U postgres
     steps:
       - uses: actions/checkout@v5
-      - name: Baselines equal the legacy history
-        run: scripts/check-baseline.sh
+      - name: Every service database builds from its folder (flyway migrate and validate on an empty database)
+        run: scripts/check-flyway.sh
       - name: Every migration touches only the tables of its service
         run: python3 scripts/check-migrations.py

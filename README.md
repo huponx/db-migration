@@ -10,13 +10,11 @@
 ├── migrations/
 │   ├── <service>/                  # V1__baseline.sql, V2__<description>.sql, ... one folder (and flyway_schema_history) per service:
 │   │                               #   identity workspace finance billing integration calendar dictionary courier audit
-│   └── legacy/                     # V1..V95 of the old shared database: history, tests, check-baseline; in the image only for the Job of `data`
+│   └── legacy/                     # V1..V95 of the old shared database: history and the replay test of finance; not in the image
 ├── scripts/
-│   ├── lib.sh                      # PSQL / PG_DUMP, the tables each service owns
-│   ├── gen-baseline.sh             # writes migrations/<service>/V1__baseline.sql from migrations/legacy
-│   ├── check-baseline.sh           # baselines == legacy history (or, with --live, == the real shared database)
+│   ├── lib.sh                      # PSQL, the tables each service owns
+│   ├── check-flyway.sh             # every service database builds from its folder with Flyway on an empty database (CI job baseline)
 │   ├── check-migrations.py         # folder names, versions, one service per migration
-│   └── split-db/                   # cutover tools: dump-restore.sh, verify.sh, rehearsal.sh
 ├── docker/                         # local only: create-databases.sh, migrate-all.sh
 ├── charts/
 │   └── db-migration/               # wrapper chart (dependency: migration-job from oci://ghcr.io/huponx/charts)
@@ -40,7 +38,7 @@
 ```bash
 docker compose up --build        # PostgreSQL, the nine databases (dbinit), then Flyway `migrate` for each
 docker compose down -v           # reset
-make check-baseline              # prove the baselines build the schema of the legacy V1..V95 (temporary databases)
+make check-flyway                # every service database builds from its folder with Flyway on an empty database
 make psql DB_NAME=finance        # psql in one service database
 ```
 
@@ -55,7 +53,7 @@ make psql DB_NAME=finance        # psql in one service database
 
    A migration touches only the tables of its service (`scripts/check-migrations.py`, run by the CI job `baseline` and by `make check-tables`). Never edit `V1__baseline.sql` or `migrations/legacy`.
 
-2. Open a PR. The `pr` flow checks the file names of every folder under `migrations/` (`flyway-lint`, `migrations-per-folder: true`), the job `baseline` runs `scripts/check-migrations.py` and `scripts/check-baseline.sh` (Postgres service container), the flow builds the image, scans it with Trivy and lints the chart. The SQL itself is not analysed: run it against the local PostgreSQL first.
+2. Open a PR. The `pr` flow checks the file names of every folder under `migrations/` (`flyway-lint`, `migrations-per-folder: true`), the job `baseline` runs `scripts/check-migrations.py` and `scripts/check-flyway.sh` (`flyway migrate` and `validate` of every folder on an empty database in a Postgres service container), the flow builds the image, scans it with Trivy and lints the chart. The SQL itself is not analysed: run it against the local PostgreSQL first.
 3. After the merge to `main`, the `dev` deployment PR in `mm-deploy` is created and auto-merged; staging and production follow the release flow below.
 
 ## Table ownership
@@ -64,7 +62,7 @@ Tables use lower snake case and a domain prefix, and **the prefix is the owner**
 
 Every service has a database of its own (`identity`, `workspace`, `finance`, `billing`, `integration`, `calendar`, `dictionary`, `courier`, `audit`; the cluster databases are named the same, `data` is the old shared one), so:
 
-- **A service reads and writes only its own tables.** Another service's data comes through RPC (`gocommon/workspaceclient` Directory for members, names and kinds of workspaces, `gocommon/identityclient` for users, the `*client.Resetter` for the data of a workspace) and, where SQL needs it, goes in as a parameter (`$1::uuid[]` with the member ids). `make check-grants` (`scripts/check-service-grants.sh`) goes further: it gives every service a database role that can touch only its own tables and runs the service's tests as that role, so any cross-service query fails with `permission denied`. `make check-tables` (`scripts/check-service-tables.py`) fails on a table of another service in the SQL of the Go code and tests, and on a migration from V93 on that touches tables outside the service of its file name (`V95__finance_x.sql` may touch only `finance_*`).
+- **A service reads and writes only its own tables.** Another service's data comes through RPC (`gocommon/workspaceclient` Directory for members, names and kinds of workspaces, `gocommon/identityclient` for users, the `*client.Resetter` for the data of a workspace) and, where SQL needs it, goes in as a parameter (`$1::uuid[]` with the member ids). Every service has its own database now, so a query into a table of another service fails with `relation does not exist`. `make check-tables` (`scripts/check-service-tables.py`) fails on a table of another service in the SQL of the Go code and tests, and on a migration from V93 on that touches tables outside the service of its file name (`V95__finance_x.sql` may touch only `finance_*`).
 - **No foreign key crosses a service.** V93 dropped them all (the columns stay, plain `uuid`); foreign keys inside a service stay. There is no cascade from a user or a workspace into another service: the owner of the data deletes it (see below).
 - **No trigger or function reads another service's table.** V94 removed the lookups of `workspace_workspaces` from the finance guards.
 - **A migration file belongs to one service**: it lives in `migrations/<service>/` and does not mix data of several services (V18 and V92 of the legacy history did; they are history and are not edited).
@@ -91,29 +89,15 @@ What each service does with the rows of a deleted user is decided per column and
 
 A workspace is a row of `workspace_workspaces`, and finance, billing and integration keep rows with its id. There is no cascade (and no foreign key to stop a late write, such as a page that was still open when the workspace was deleted): `DeleteWorkspace` (family) and `ResetWorkspace` (personal) call `ResetWorkspaceData` of finance, billing and integration, in that order (`remove = true` for a delete: nothing is recreated, settings included), and delete the workspace row last. A call that fails in the middle is safe to repeat. As a safety net, finance, billing and integration each run an **orphan sweep** (`gocommon/workspaceclient` `Sweeper`, every `*_ORPHAN_SWEEP_EVERY`, default 6h, `0` turns it off): it lists the workspace ids the service holds rows for, asks the workspace service which of them exist, and removes the data of the ones that do not. It removes nothing on a guess: a workspace counts as gone only when the batch answer leaves it out and an uncached lookup says NOT_FOUND, any other error stops the run, a page of ten or more ids that the workspace service knows none of is refused, and one run removes at most 20 workspaces. The client of each service needs the role `workspace_directory_reader`. The finance guards on the ledger, savings entries and budget rules (V94) allow a DELETE only under `SET LOCAL finance.reset_workspace = '<workspace id>'`, which the finance service sets in the transaction that removes the data of the workspace.
 
-## Splitting the database (runbook)
+## History: the split of the shared database
 
-The shared database (`app` locally, `data` in the cluster) was split into one database per service, on the same Postgres server (`postgres-external`), each with the roles `<service>-user-migration` (owner, DDL, Flyway), `<service>-user-rw` (DML, the service) and `<service>-user-ro`. `data` and its three users stay until the cutover is stable.
+The shared database (`app` locally, `data` in the cluster) was split into one database per service on the same Postgres server (`postgres-external`), each with the roles `<service>-user-migration` (owner, DDL, Flyway), `<service>-user-rw` (DML, the service and its worker) and `<service>-user-ro`. The cutover is done in every environment and the old `data` database and its users are retired (mm-ansible `postgres.yml`).
 
-**Baselines.** The legacy history mixes services (V18, V92, ...) and cannot be replayed filtered by prefix, so every service starts at `migrations/<service>/V1__baseline.sql`: its extensions, its functions, `pg_dump --schema-only` of its tables (with the `gocommon` tables `async_tasks` / `audit_outbox` where it uses them) and the seed rows the legacy migrations inserted (the RBAC rows of every service are in the `identity` baseline: they are `identity_*` rows). `scripts/gen-baseline.sh` writes them from `migrations/legacy`; `scripts/check-baseline.sh` is the safety net:
-
-| Where | What |
-|---|---|
-| `make check-baseline` | local: replays `legacy` into `baseline_legacy` and the baselines into `baseline_<service>`, compares schema, functions and seed row counts per service |
-| CI job `baseline` (`.github/workflows/pr.yml`, Postgres 16 service container) | the same on every PR; **add `baseline` to the required checks of the rulesets of `main` and `release*`**, or it does not block a merge |
-| `check-baseline.sh --live` (playbook stage `split_db_prepare`) | compares the **real** `data` with the baselines: finds a production that drifted from the files (hand edits, a half applied migration). Do not freeze while it reports a difference |
-
-Any difference is an error. After the cutover the job no longer needs `migrations/legacy`: change it to run `flyway migrate` per folder on an empty database.
-
-**Tools** (`scripts/split-db/`, one source, run on the Postgres host by `mm-ansible/playbooks/split-db.yml` or locally; they reach Postgres through `PSQL` and `PG_DUMP`, `OLD_DB` is the shared database, `DB_PREFIX` prefixes the target names):
-
-- `dump-restore.sh` truncates the target tables (drops the baseline seed rows), loads `pg_dump --data-only --disable-triggers` of the tables of each prefix, copies the rows of `async_tasks` / `audit_outbox` whose `service` column is the service (it stops if rows belong to a service without a database), loads `audit_events` through its parent after creating the monthly partitions, then `setval`s every sequence.
-- `verify.sh` compares the number of rows and an md5 of all rows of every table (`VERIFY_FAST=1`: counts only).
-- `rehearsal.sh` (`make split-db-rehearsal` at the repository root) does it all on the local Postgres with `rehearsal_<service>` databases from a copy of `OLD_DB` (default `app`; `RESET=1`: empty legacy schema), then drops them (`KEEP=1` keeps them).
-
-**Cutover** (per environment: dev, staging, production; details and rollback in `mm-deploy/README.md` and `mm-ansible/README.md`): create databases, roles and Secrets with mm-ansible (no downtime); run Flyway for the nine empty databases; announce, block (gatekeeper maintenance mode), stop every writer, `REVOKE CONNECT` on `data`, `dump-restore.sh`, `verify.sh`; merge the mm-deploy change (databases and Secrets of the services), smoke test with the bypass header, end the maintenance; keep `data` for a few days (a rollback loses what was written after the cutover), then drop `data` and `data-user-*`.
-
-**Locally** the compose Postgres has the nine databases (created by the `dbinit` container, migrated by `flyway`, all as `postgres`); a volume from before the split still has `app`: `OLD_DB=app scripts/split-db/dump-restore.sh` copies its data.
+- **Baselines.** The legacy history mixes services (V18, V92, ...) and could not be replayed filtered by prefix, so every service starts at `migrations/<service>/V1__baseline.sql`: its extensions, functions, `pg_dump --schema-only` of its tables (with the `gocommon` tables `async_tasks` / `audit_outbox` where it uses them) and the seed rows the legacy migrations inserted (the RBAC rows of every service are `identity_*` rows). They were proven equal to V1..V95 table by table before the cutover. **Never edit `V1__baseline.sql`**: change a database with a new `V2__...` in the folder of its service.
+- **`migrations/legacy`** is the frozen history V1..V95. It is not in the image and the services do not read it; the replay test of finance (`finance/internal/store/system_categories_migration_test.go`) does.
+- **Today's check** is the CI job `baseline`: `scripts/check-flyway.sh` runs `flyway migrate` and `validate` of every folder on an empty database and checks that each table has the prefix of its service, `scripts/check-migrations.py` checks names and ownership. Keep `baseline` in the required checks of the rulesets of `main` and `release*`, or it does not block a merge.
+- **Locally** the compose Postgres has the nine databases (created by the `dbinit` container, migrated by `flyway`, all as `postgres`).
+- The cutover itself (maintenance mode, stopping the writers, copying the data) was done with a playbook and scripts that were removed afterwards; the lessons are in the mm-deploy README, "Splitting the database", and the procedure stays in the git history of `db-migration` and `mm-ansible`.
 
 ## Configuration
 
