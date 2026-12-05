@@ -219,3 +219,7 @@ Commands use the [GitHub CLI](https://cli.github.com) (`gh auth login` first, wi
    gh run watch -R huponx/db-migration
    gh pr list -R huponx/mm-deploy --label automerge                 # the dev deployment PR
    ```
+
+## Local database for migrations
+
+`docker-compose.yml` here (and `make up`, `make migrate`, `make psql`) starts only Postgres and Flyway, to write and try migrations. The whole local system (Postgres, Flyway, Redis) is started from the root `docker-compose.yml` (`make db` / `make up` at the repo root). Both publish port 5432, so run only one of them at a time.

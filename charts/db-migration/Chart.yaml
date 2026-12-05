@@ -13,7 +13,7 @@ keywords:
 dependencies:
   - name: migration-job
     alias: migration
-    version: 1.0.0
+    version: 1.2.0
     repository: oci://ghcr.io/huponx/charts
 
 maintainers:
