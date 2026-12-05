@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove that the nine baselines (migrations/<service>/V1__baseline.sql) build the same schema the shared database
+# Prove that the nine baselines (migrations/<service>/V1__baseline.sql, not the V2.. after it) build the same schema the shared database
 # has: the safety net of the split. Any difference is an error.
 #
 #   scripts/check-baseline.sh          replay the legacy history (V1..V95) into baseline_legacy, the baselines into
@@ -27,7 +27,9 @@ if [ $live = 0 ]; then
 fi
 for s in $SERVICES; do
   recreate "baseline_$s"
-  apply_dir "baseline_$s" "$MIGRATIONS_DIR/$s" || { echo "FAIL: baseline of $s does not apply" >&2; exit 1; }
+  # only V1: the migrations after the baseline (V2, ...) are new changes the legacy history does not have
+  $PSQL -v ON_ERROR_STOP=1 -q -X -1 -d "baseline_$s" <"$MIGRATIONS_DIR/$s/V1__baseline.sql" >/dev/null \
+    || { echo "FAIL: baseline of $s does not apply" >&2; exit 1; }
 done
 
 funcs() { # funcs DB PREFIX: definition of every function of the service, sorted by name
