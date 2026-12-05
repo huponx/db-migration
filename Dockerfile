@@ -1,8 +1,12 @@
 FROM flyway/flyway:13-alpine
 
-# Copy SQL migration scripts. Flyway 10 deprecates the default "sql" folder;
-# we use /flyway/migrations and set flyway.locations in the chart's ConfigMap.
-COPY migrations/sql/ /flyway/migrations/
+# One folder per service (migrations/<service>/V1__baseline.sql, V2__...). migrations/legacy (V1..V95 of the shared
+# database) is not shipped: .dockerignore leaves it out. Each Flyway Job sets FLYWAY_LOCATIONS=filesystem:/flyway/migrations/<service>
+# and the URL of that service's database (flyway_schema_history lives in each database).
+COPY migrations/ /flyway/migrations/
+
+# Local only (docker compose): migrate every service database in turn. Clusters run one Job per service instead.
+COPY docker/migrate-all.sh /flyway/migrate-all.sh
 
 # The entrypoint is the Flyway CLI. The Job template passes the
 # "migrate" command along with connection flags via env vars, so no

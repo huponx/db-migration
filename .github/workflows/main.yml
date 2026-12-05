@@ -12,5 +12,8 @@ jobs:
   main:
     uses: huponx/actions/.github/workflows/service-main.yml@v1
     with:
+      # every folder under migrations/ (one per service, plus legacy) is its own Flyway location: V1 exists once in each
+      migrations-path: migrations
+      migrations-per-folder: true
       deploy-app-id: ${{ vars.DEPLOY_APP_ID }}
     secrets: inherit

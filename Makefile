@@ -1,26 +1,26 @@
 COMPOSE ?= docker compose
 DB_USER ?= postgres
-DB_NAME ?= app
+DB_NAME ?= identity
 
-.PHONY: help up down restart logs ps build migrate info validate clean psql redis-cli
+.PHONY: help up down restart logs ps build migrate info validate clean psql check-baseline
 
 help:
 	@printf '%s\n' \
-		'up         start postgres + redis, then run the Flyway migrations' \
+		'up         start postgres, then run the Flyway migrations' \
 		'down       stop the containers (data kept)' \
 		'restart    down + up' \
 		'build      rebuild the flyway image (after changing the Dockerfile)' \
 		'migrate    run the pending migrations again (after adding a V*.sql)' \
 		'info       flyway info: applied and pending migrations' \
 		'validate   flyway validate: checksums of the applied migrations' \
-		'psql       psql shell in the database' \
-		'redis-cli  redis-cli shell' \
+		'psql       psql shell in a service database (make psql DB_NAME=finance, default identity)' \
+		'check-baseline  the nine baselines build the same schema as the legacy V1..V95' \
 		'logs       follow the logs' \
 		'ps         list the containers' \
 		'clean      stop and DELETE the volumes (fresh database)'
 
 up:
-	$(COMPOSE) up -d --build --wait postgres redis
+	$(COMPOSE) up -d --build --wait postgres
 	$(COMPOSE) run --rm --build flyway migrate
 
 down:
@@ -43,14 +43,14 @@ validate:
 psql:
 	$(COMPOSE) exec postgres psql -U $(DB_USER) -d $(DB_NAME)
 
-redis-cli:
-	$(COMPOSE) exec redis redis-cli
-
 logs:
 	$(COMPOSE) logs -f
 
 ps:
 	$(COMPOSE) ps
+
+check-baseline:
+	@scripts/check-baseline.sh
 
 clean:
 	$(COMPOSE) down -v
