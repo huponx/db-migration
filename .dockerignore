@@ -1,0 +1,6 @@
+migrations/legacy
+migrations/sql
+**/.memsearch
+scripts
+charts
+.github

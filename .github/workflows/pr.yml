@@ -16,4 +16,34 @@ concurrency:
 jobs:
   pr:
     uses: huponx/actions/.github/workflows/service-pr.yml@v1
+    with:
+      # every folder under migrations/ (one per service, plus legacy) is its own Flyway location: V1 exists once in each
+      migrations-path: migrations
+      migrations-per-folder: true
     secrets: inherit
+
+  # The nine baselines build the schema of the legacy history V1..V95, and every migration touches only the tables of
+  # its service. Add "baseline" to the required checks of the rulesets of main and release* (see README).
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PSQL: psql -h localhost -U postgres
+      PG_DUMP: pg_dump -h localhost -U postgres
+    steps:
+      - uses: actions/checkout@v5
+      - name: Baselines equal the legacy history
+        run: scripts/check-baseline.sh
+      - name: Every migration touches only the tables of its service
+        run: python3 scripts/check-migrations.py
