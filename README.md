@@ -10,7 +10,7 @@
 ├── migrations/
 │   ├── <service>/                  # V1__baseline.sql, V2__<description>.sql, ... one folder (and flyway_schema_history) per service:
 │   │                               #   identity workspace finance billing integration calendar dictionary courier audit
-│   └── legacy/                     # V1..V95 of the old shared database: history, tests and check-baseline; not in the image
+│   └── legacy/                     # V1..V95 of the old shared database: history, tests, check-baseline; in the image only for the Job of `data`
 ├── scripts/
 │   ├── lib.sh                      # PSQL / PG_DUMP, the tables each service owns
 │   ├── gen-baseline.sh             # writes migrations/<service>/V1__baseline.sql from migrations/legacy
