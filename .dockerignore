@@ -1,4 +1,3 @@
-migrations/legacy
 migrations/sql
 **/.memsearch
 scripts
