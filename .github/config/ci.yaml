@@ -17,7 +17,8 @@ global:
   deploy:
     repo: huponx/mm-deploy
     base-branch: main
-    file: "applications/{env}/{app}.yaml"
+    # one Application per service database: the nine files are bumped together in one deployment PR
+    file: "applications/{env}/{app}-*.yaml"
     set:
       - .spec.source.targetRevision
   environments:

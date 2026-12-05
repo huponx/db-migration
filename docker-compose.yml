@@ -7,7 +7,7 @@ services:
     platform: linux/arm64
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: app
+      POSTGRES_DB: postgres
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
@@ -15,24 +15,39 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  flyway:
+  # creates the database of every service folder when missing (idempotent, the volume may be older than the split)
+  dbinit:
     platform: linux/arm64
-    build: .
-    command: migrate
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/create-databases.sh"]
     environment:
-      FLYWAY_URL: jdbc:postgresql://postgres:5432/app
-      FLYWAY_USER: postgres
-      FLYWAY_PASSWORD: postgres
-      FLYWAY_LOCATIONS: filesystem:/flyway/migrations
-      FLYWAY_CONNECT_RETRIES: 5
+      PGPASSWORD: postgres
+    volumes:
+      - ./migrations:/migrations:ro
+      - ./docker/create-databases.sh:/create-databases.sh:ro
     depends_on:
       postgres:
         condition: service_healthy
+
+  # one Flyway run per service database (identity, workspace, ...), each with its own folder of migrations
+  flyway:
+    platform: linux/arm64
+    build: .
+    entrypoint: ["/bin/sh", "/flyway/migrate-all.sh"]
+    command: migrate
+    environment:
+      FLYWAY_URL_BASE: jdbc:postgresql://postgres:5432
+      FLYWAY_USER: postgres
+      FLYWAY_PASSWORD: postgres
+      FLYWAY_CONNECT_RETRIES: 5
+    depends_on:
+      dbinit:
+        condition: service_completed_successfully
 
 volumes:
   postgres_data:
