@@ -2,7 +2,7 @@ COMPOSE ?= docker compose
 DB_USER ?= postgres
 DB_NAME ?= identity
 
-.PHONY: help up down restart logs ps build migrate info validate clean psql check-baseline
+.PHONY: help up down restart logs ps build migrate info validate clean psql check-flyway
 
 help:
 	@printf '%s\n' \
@@ -14,7 +14,7 @@ help:
 		'info       flyway info: applied and pending migrations' \
 		'validate   flyway validate: checksums of the applied migrations' \
 		'psql       psql shell in a service database (make psql DB_NAME=finance, default identity)' \
-		'check-baseline  the nine baselines build the same schema as the legacy V1..V95' \
+		'check-flyway    every service database builds from its folder with Flyway on an empty database' \
 		'logs       follow the logs' \
 		'ps         list the containers' \
 		'clean      stop and DELETE the volumes (fresh database)'
@@ -49,8 +49,8 @@ logs:
 ps:
 	$(COMPOSE) ps
 
-check-baseline:
-	@scripts/check-baseline.sh
+check-flyway:
+	@PSQL="$(COMPOSE) exec -T postgres psql -U postgres" FLYWAY_NETWORK=db-migration_default FLYWAY_HOST=postgres scripts/check-flyway.sh
 
 clean:
 	$(COMPOSE) down -v
