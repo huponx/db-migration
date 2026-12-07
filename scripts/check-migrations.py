@@ -13,11 +13,11 @@ import os
 import re
 import sys
 
-SERVICES = ["identity", "workspace", "finance", "billing", "integration", "calendar", "dictionary", "courier", "audit"]
+SERVICES = ["identity", "workspace", "finance", "billing", "integration", "calendar", "dictionary", "courier", "audit", "chess"]
 # service -> shared tables it has a copy of (the prefix audit_ makes audit_outbox the table of the audit service itself)
 SHARED = {
     "identity": {"audit_outbox"}, "workspace": {"audit_outbox"}, "finance": {"audit_outbox"}, "billing": {"audit_outbox"},
-    "dictionary": {"audit_outbox", "async_tasks"}, "audit": {"async_tasks"},
+    "dictionary": {"audit_outbox", "async_tasks"}, "audit": {"async_tasks"}, "chess": {"audit_outbox"},
 }
 ALL_SHARED = {"audit_outbox", "async_tasks"}
 SQL_CONTEXT = re.compile(

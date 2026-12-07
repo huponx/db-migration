@@ -9,7 +9,7 @@
 ├── Dockerfile                      # flyway/flyway image + the SQL scripts of the nine services
 ├── migrations/
 │   ├── <service>/                  # V1__baseline.sql, V2__<description>.sql, ... one folder (and flyway_schema_history) per service:
-│   │                               #   identity workspace finance billing integration calendar dictionary courier audit
+│   │                               #   identity workspace finance billing integration calendar dictionary courier audit chess
 │   └── legacy/                     # V1..V95 of the old shared database: history and the replay test of finance; not in the image
 ├── scripts/
 │   ├── lib.sh                      # PSQL, the tables each service owns
@@ -60,7 +60,7 @@ make psql DB_NAME=finance        # psql in one service database
 
 Tables use lower snake case and a domain prefix, and **the prefix is the owner**: `identity_*`, `workspace_*`, `finance_*`, `billing_*`, `integration_*`, `calendar_*`, `dictionary_*`, `audit_*` (courier, gatekeeper and bvchain have no tables). New tables must be plural.
 
-Every service has a database of its own (`identity`, `workspace`, `finance`, `billing`, `integration`, `calendar`, `dictionary`, `courier`, `audit`; the cluster databases are named the same, `data` is the old shared one), so:
+Every service has a database of its own (`identity`, `workspace`, `finance`, `billing`, `integration`, `calendar`, `dictionary`, `courier`, `audit`, `chess`; the cluster databases are named the same, `data` is the old shared one), so:
 
 - **A service reads and writes only its own tables.** Another service's data comes through RPC (`gocommon/workspaceclient` Directory for members, names and kinds of workspaces, `gocommon/identityclient` for users, the `*client.Resetter` for the data of a workspace) and, where SQL needs it, goes in as a parameter (`$1::uuid[]` with the member ids). Every service has its own database now, so a query into a table of another service fails with `relation does not exist`. `make check-tables` (`scripts/check-service-tables.py`) fails on a table of another service in the SQL of the Go code and tests, and on a migration from V93 on that touches tables outside the service of its file name (`V95__finance_x.sql` may touch only `finance_*`).
 - **No foreign key crosses a service.** V93 dropped them all (the columns stay, plain `uuid`); foreign keys inside a service stay. There is no cascade from a user or a workspace into another service: the owner of the data deletes it (see below).

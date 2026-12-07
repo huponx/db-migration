@@ -7,7 +7,7 @@ PG_CONTAINER=${PG_CONTAINER:-t-projects-postgres-1}
 PSQL=${PSQL:-docker exec -i $PG_CONTAINER psql -U postgres}
 MIGRATIONS_DIR=${MIGRATIONS_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/migrations}
 
-SERVICES="identity workspace finance billing integration calendar dictionary courier audit"
+SERVICES="identity workspace finance billing integration calendar dictionary courier audit chess"
 
 # Table name patterns (psql syntax, * is the only wildcard) a service owns. async_tasks (gocommon/tasks) and audit_outbox
 # (gocommon/auditclient) are one copy per service database.
@@ -22,6 +22,7 @@ svc_patterns() {
     dictionary)  echo "dictionary_* audit_outbox async_tasks" ;;
     courier)     echo "courier_*" ;;
     audit)       echo "audit_* async_tasks" ;;
+    chess)       echo "chess_* audit_outbox" ;;
     *) echo "unknown service $1" >&2; return 1 ;;
   esac
 }
